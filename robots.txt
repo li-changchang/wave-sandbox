@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://li-changchang.github.io/wave-sandbox/sitemap.xml

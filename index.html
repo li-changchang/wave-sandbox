@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>电磁波 · 2D/3D 干涉沙盒 | 在线 FDTD / Maxwell Yee 波动仿真</title>
+  <meta name="description" content="零依赖在线 2D/3D 电磁波与粒子干涉沙盒：支持二维标量 FDTD 与 Maxwell Yee (TMz) 矢量求解器、三维 WebGL2 体积光线步进仿真、双缝衍射、透镜聚焦、相控阵与多探针 FFT 交互示波器。">
+  <meta name="keywords" content="电磁波干涉,波动仿真,FDTD,Maxwell Yee,WebGL2,3D体渲染,相控阵,双缝干涉,示波器,物理沙盒">
+  <meta name="robots" content="index, follow">
+  <link rel="canonical" href="https://li-changchang.github.io/wave-sandbox/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="电磁波 · 2D/3D 干涉沙盒">
+  <meta property="og:description" content="在浏览器中实时体验 2D 标量/Maxwell Yee (TMz) 与 3D WebGL2 电磁波干涉、衍射、聚焦与多通道 FFT 示波器仿真。">
+  <meta property="og:url" content="https://li-changchang.github.io/wave-sandbox/">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="电磁波 · 2D/3D 干涉沙盒">
+  <meta name="twitter:description" content="在线 2D/3D 电磁波干涉沙盒：FDTD / Maxwell Yee (TMz) / WebGL2 实时体渲染与多探针 FFT 示波器。">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2338bdf8' stroke-width='3' opacity='0.5'/%3E%3Ccircle cx='32' cy='32' r='13' fill='none' stroke='%2360a5fa' stroke-width='3' opacity='0.8'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%2338bdf8'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="appShell" class="app-shell mode-2d theme-light">
+    <canvas id="waveCanvas" class="only-2d"></canvas>
+    <canvas id="glCanvas" class="only-3d"></canvas>
+
+    <!-- WebGL2 不可用提示（仅 3D 模式） -->
+    <div id="fallbackBanner" class="fallback-banner glass" hidden>
+      <h2>无法初始化 WebGL2 浮点体渲染</h2>
+      <p id="fallbackMessage">请使用支持 WebGL2 与浮点帧缓冲扩展的现代浏览器（如新版 Chrome 或 Edge）打开 3D 模式。</p>
+    </div>
+
+    <!-- 轻提示 Toast -->
+    <div id="toastBanner" class="toast-banner glass" hidden role="status" aria-live="polite"></div>
+
+    <!-- 顶部浮栏 -->
+    <header class="top-bar glass">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div class="brand-text">
+          <h1>电磁波 · 干涉沙盒</h1>
+          <div class="brand-meta">
+            <span id="statusBadge" class="badge badge-live">运行中</span>
+            <span id="modeBadge" class="badge badge-mode mono">2D 320×200</span>
+            <span id="fpsBadge" class="mono">60 FPS</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2D / 3D 模式切换器 -->
+      <div class="dim-switch" role="tablist" aria-label="维度模式切换">
+        <button class="dim-btn active" data-dim="2d" title="切换到 2D 平面波沙盒 (Tab)">2D 平面</button>
+        <button class="dim-btn" data-dim="3d" title="切换到 3D 体积波沙盒 (Tab)">3D 空间</button>
+      </div>
+
+      <div class="top-actions">
+        <!-- 2D 专属 -->
+        <button id="btnUndo" class="icon-btn only-2d" title="撤销 (Ctrl+Z)" disabled>
+          <span class="btn-label">撤销</span>
+        </button>
+        <button id="btnRedo" class="icon-btn only-2d" title="重做 (Ctrl+Y / Ctrl+Shift+Z)" disabled>
+          <span class="btn-label">重做</span>
+        </button>
+        <button id="btnResetView" class="icon-btn mono only-2d" title="回到计算域中心并重置缩放 (快捷键 0)">
+          <span class="btn-label">100%</span>
+        </button>
+        <button id="btnCenterCompute" class="icon-btn only-2d" title="将计算域移至当前视野中心 (快捷键 F)">
+          <span class="btn-label">移至视野</span>
+        </button>
+        <button id="btnResetCompute" class="icon-btn only-2d" title="重置计算域为默认最大尺寸与初始位置">
+          <span class="btn-label">重置计算域</span>
+        </button>
+
+        <!-- 3D 专属 -->
+        <button id="btnUndo3dTop" class="icon-btn only-3d" title="撤销 3D 操作 (Ctrl+Z)" disabled>
+          <span class="btn-label">撤销</span>
+        </button>
+        <button id="btnRedo3dTop" class="icon-btn only-3d" title="重做 3D 操作 (Ctrl+Y / Ctrl+Shift+Z)" disabled>
+          <span class="btn-label">重做</span>
+        </button>
+        <button id="btnPulse3d" class="icon-btn accent-btn only-3d" title="向当前切片中心发射 3D 球面脉冲">
+          <span class="btn-label">发射脉冲</span>
+        </button>
+        <button id="btnResetCam3d" class="icon-btn only-3d" title="重置 3D 视角 (快捷键 0)">
+          <span class="btn-label">重置视角</span>
+        </button>
+
+        <!-- 通用 -->
+        <button id="btnOpenScope" class="icon-btn" title="打开交互示波器 (快捷键 O)">
+          <span class="btn-label">示波器</span>
+        </button>
+        <button id="btnPause" class="icon-btn" title="暂停 / 继续 (Space)">
+          <span class="btn-label">暂停</span>
+        </button>
+        <button id="btnClearWaves" class="icon-btn" title="清空波场 (C)">
+          <span class="btn-label">清空波场</span>
+        </button>
+        <button id="btnSnapshot" class="icon-btn accent-btn" title="导出高清 PNG 壁纸">
+          <span class="btn-label">保存壁纸</span>
+        </button>
+        <button id="btnTogglePanel" class="icon-btn" title="收起 / 展开控制台">
+          <span class="btn-label">收起面板</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 右侧可折叠控制台 -->
+    <aside id="controlPanel" class="control-panel glass" data-panel-tab="draw">
+      <nav class="panel-tabs" role="tablist" aria-label="控制台分组">
+        <button class="panel-tab active" data-tab="draw" role="tab">绘制</button>
+        <button class="panel-tab" data-tab="physics" role="tab">物理</button>
+        <button class="panel-tab" data-tab="view" role="tab">视图</button>
+      </nav>
+      <div class="panel-scroll">
+
+        <!-- ==================== 2D 专属控制 ==================== -->
+        <section class="panel-section only-2d" data-tab-group="draw">
+          <div class="section-title">2D 预设场景</div>
+          <div class="preset-grid">
+            <button class="pill-btn preset-btn-2d active" data-preset="phased_array">相控阵波束成形</button>
+            <button class="pill-btn preset-btn-2d" data-preset="double_slit">杨氏双缝干涉</button>
+            <button class="pill-btn preset-btn-2d" data-preset="convex_lens">凸透镜聚焦</button>
+            <button class="pill-btn preset-btn-2d" data-preset="parabolic_dish">抛物面雷达</button>
+            <button class="pill-btn preset-btn-2d" data-preset="whispering_gallery">回音壁谐振腔</button>
+            <button class="pill-btn preset-btn-2d" data-preset="empty">空白画布</button>
+          </div>
+        </section>
+
+        <section class="panel-section only-2d" data-tab-group="draw">
+          <div class="section-title">画笔与工具 <span class="hint-inline">键 1–6</span></div>
+          <div class="tool-grid">
+            <button class="tool-btn active" data-tool="pulse"><kbd>1</kbd>脉冲波</button>
+            <button class="tool-btn" data-tool="source"><kbd>2</kbd>发射源</button>
+            <button class="tool-btn" data-tool="wall"><kbd>3</kbd>金属墙</button>
+            <button class="tool-btn" data-tool="dielectric"><kbd>4</kbd>折射透镜</button>
+            <button class="tool-btn" data-tool="absorber"><kbd>5</kbd>吸波棉</button>
+            <button class="tool-btn" data-tool="erase"><kbd>6</kbd>橡皮擦</button>
+          </div>
+          <div class="cam-mode-label">绘制图形（配合墙 / 透镜 / 吸波棉 / 橡皮擦）</div>
+          <div class="shape-grid">
+            <button class="pill-btn shape-btn active" data-shape="freehand" title="自由手绘">自由</button>
+            <button class="pill-btn shape-btn" data-shape="line" title="拖拽画直线（按住 Alt 吸附 45°）">直线</button>
+            <button class="pill-btn shape-btn" data-shape="rect" title="拖拽画矩形（按住 Alt 画正方形）">矩形</button>
+            <button class="pill-btn shape-btn" data-shape="ellipse" title="拖拽画椭圆（按住 Alt 画正圆）">椭圆</button>
+            <button class="pill-btn shape-btn" data-shape="parabola" title="起点为顶点、终点为开口，实时标注焦点 F">抛物线</button>
+          </div>
+          <label class="toggle-row" style="margin-top: 8px;">
+            <span>实心填充（矩形 / 椭圆）</span>
+            <input id="toggleShapeFill" type="checkbox">
+            <span class="switch"></span>
+          </label>
+        </section>
+
+        <section class="panel-section only-2d" data-tab-group="physics">
+          <div class="section-title">2D 物理参数</div>
+
+          <div class="cam-mode-label" style="margin-top: 0;">求解方程</div>
+          <div class="cam-mode-grid" style="margin-bottom: 10px;">
+            <button id="btnSolverScalar" class="pill-btn solver-btn-2d active" data-solver="scalar">标量波动</button>
+            <button id="btnSolverMaxwell" class="pill-btn solver-btn-2d" data-solver="maxwell_tmz">Maxwell Yee (TMz)</button>
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>相控波束角</span>
+              <span id="valBeamAngle" class="mono">+15°</span>
+            </div>
+            <input id="sliderBeamAngle" type="range" min="-60" max="60" step="1" value="15">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>发射频率</span>
+              <span id="valFreq" class="mono">0.22</span>
+            </div>
+            <input id="sliderFreq" type="range" min="0.08" max="0.42" step="0.01" value="0.22">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>发射源振幅</span>
+              <span id="valAmp" class="mono">1.00×</span>
+            </div>
+            <input id="sliderAmp" type="range" min="0.10" max="3.00" step="0.05" value="1.00">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>介质折射率 n</span>
+              <span id="valRefractive" class="mono">1.80</span>
+            </div>
+            <input id="sliderRefractive" type="range" min="1.2" max="2.6" step="0.05" value="1.80">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>画笔大小</span>
+              <span id="valBrush" class="mono">6</span>
+            </div>
+            <input id="sliderBrush" type="range" min="2" max="20" step="1" value="6">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>阻尼衰减</span>
+              <span id="valDamping" class="mono">0.998</span>
+            </div>
+            <input id="sliderDamping" type="range" min="0.985" max="1.000" step="0.001" value="0.998">
+          </div>
+        </section>
+
+        <section class="panel-section only-2d" data-tab-group="physics">
+          <div class="section-title" title="白板本身无边界；这里设置跟随视口的 FDTD 活动计算窗口分辨率">2D 计算窗口分辨率 <span id="valGridSize" class="hint-inline mono">640 × 480</span></div>
+          <div class="size-grid">
+            <button class="pill-btn size-btn" data-w="220" data-h="140">紧凑 220×140</button>
+            <button class="pill-btn size-btn" data-w="320" data-h="200">标准 320×200</button>
+            <button class="pill-btn size-btn" data-w="420" data-h="260">大图 420×260</button>
+            <button class="pill-btn size-btn active" data-w="640" data-h="480">最大 640×480</button>
+          </div>
+          <div class="size-inputs">
+            <label class="size-field">
+              <span>宽</span>
+              <input id="inputGridW" type="number" min="120" max="640" step="10" value="640">
+            </label>
+            <label class="size-field">
+              <span>高</span>
+              <input id="inputGridH" type="number" min="90" max="480" step="10" value="480">
+            </label>
+            <button id="btnApplySize" class="pill-btn size-apply-btn">应用</button>
+          </div>
+          <label class="toggle-row" style="margin-top: 8px;">
+            <span>调整时保留世界结构</span>
+            <input id="togglePreserveScene" type="checkbox" checked>
+            <span class="switch"></span>
+          </label>
+          <div class="cam-mode-label">计算域更新模式</div>
+          <div class="cam-mode-grid">
+            <button class="pill-btn compute-mode-btn active" data-compute-mode="locked">锁定计算域</button>
+            <button class="pill-btn compute-mode-btn" data-compute-mode="follow">平移时跟随</button>
+          </div>
+        </section>
+
+        <section class="panel-section only-2d" data-tab-group="draw">
+          <div class="section-title">2D 发射源精确放置 <span id="valSrcCount2d" class="hint-inline mono">8 源</span></div>
+          <div class="coord-inputs-2d">
+            <label class="size-field"><span>X</span><input id="inputSrcX2d" type="number" step="1" value="320"></label>
+            <label class="size-field"><span>Y</span><input id="inputSrcY2d" type="number" step="1" value="240"></label>
+            <label class="size-field"><span>幅</span><input id="inputSrcAmp2d" type="number" min="0.05" max="3" step="0.1" value="1.0"></label>
+            <label class="size-field"><span>相°</span><input id="inputSrcPhase2d" type="number" min="-360" max="360" step="15" value="0"></label>
+          </div>
+          <div class="coord-actions">
+            <button id="btnPlaceSrc2d" class="pill-btn size-apply-btn">放置源</button>
+            <button id="btnClearSrc2d" class="pill-btn">清空源</button>
+          </div>
+          <div id="sourceList2d" class="source-list"></div>
+        </section>
+
+        <!-- ==================== 3D 专属控制 ==================== -->
+        <section class="panel-section only-3d" data-tab-group="draw">
+          <div class="section-title">3D 预设场景</div>
+          <div class="preset-grid">
+            <button class="pill-btn preset-btn-3d active" data-preset="phased_3d">3D 平面相控阵</button>
+            <button class="pill-btn preset-btn-3d" data-preset="double_slit_3d">3D 双孔衍射</button>
+            <button class="pill-btn preset-btn-3d" data-preset="sphere_lens_3d">3D 球面透镜聚焦</button>
+            <button class="pill-btn preset-btn-3d" data-preset="parabolic_3d">3D 抛物面雷达</button>
+            <button class="pill-btn preset-btn-3d" data-preset="cavity_3d">3D 球形谐振腔</button>
+            <button class="pill-btn preset-btn-3d" data-preset="dipole_pair_3d">3D 双源空间干涉</button>
+          </div>
+        </section>
+
+        <section class="panel-section only-3d" data-tab-group="physics">
+          <div class="section-title">3D 视图与切片</div>
+          <div class="mode-grid">
+            <button class="pill-btn mode-btn-3d active" data-mode="0">体积+切片</button>
+            <button class="pill-btn mode-btn-3d" data-mode="1">全息体渲染</button>
+            <button class="pill-btn mode-btn-3d" data-mode="2">纯切片</button>
+          </div>
+          <div class="axis-grid">
+            <button class="pill-btn axis-btn-3d" data-axis="2">Z 截面</button>
+            <button class="pill-btn axis-btn-3d active" data-axis="1">Y 截面</button>
+            <button class="pill-btn axis-btn-3d" data-axis="0">X 截面</button>
+          </div>
+          <div class="slider-row" style="margin-top: 9px;">
+            <div class="slider-label">
+              <span>切片位置</span>
+              <span id="valSlicePos3d" class="mono">48 / 95</span>
+            </div>
+            <input id="sliderSlicePos3d" type="range" min="0" max="95" step="1" value="48">
+          </div>
+          <div class="cam-mode-label">视角模式</div>
+          <div class="cam-mode-grid">
+            <button class="pill-btn cam-mode-btn active" data-cam-mode="auto">自动旋转</button>
+            <button class="pill-btn cam-mode-btn" data-cam-mode="fixed">固定视角</button>
+          </div>
+          <div class="cam-view-grid">
+            <button class="pill-btn cam-view-btn" data-cam-view="iso">透视</button>
+            <button class="pill-btn cam-view-btn" data-cam-view="front">正视</button>
+            <button class="pill-btn cam-view-btn" data-cam-view="top">俯视</button>
+            <button class="pill-btn cam-view-btn" data-cam-view="side">侧视</button>
+          </div>
+        </section>
+
+        <section class="panel-section only-3d" data-tab-group="draw">
+          <div class="section-title">3D 空间绘制 <span class="hint-inline">沿当前切片拖拽</span></div>
+          <div class="cam-mode-grid">
+            <button class="pill-btn interact-btn-3d active" data-interact="orbit">视角旋转</button>
+            <button class="pill-btn interact-btn-3d" data-interact="draw">切片绘制</button>
+          </div>
+          <div class="mat-grid-3d">
+            <button class="pill-btn mat-btn-3d active" data-mat="wall">金属</button>
+            <button class="pill-btn mat-btn-3d" data-mat="dielectric">介质</button>
+            <button class="pill-btn mat-btn-3d" data-mat="absorber">吸波</button>
+            <button class="pill-btn mat-btn-3d" data-mat="erase">擦除</button>
+          </div>
+          <div class="shape-grid-3d">
+            <button class="pill-btn shape-btn-3d active" data-shape3d="line3d">直线</button>
+            <button class="pill-btn shape-btn-3d" data-shape3d="ellipse3d">椭圆</button>
+            <button class="pill-btn shape-btn-3d" data-shape3d="ellipsoid3d">椭球</button>
+            <button class="pill-btn shape-btn-3d" data-shape3d="box3d">长方体</button>
+          </div>
+          <div class="slider-row" style="margin-top: 8px;">
+            <div class="slider-label">
+              <span>笔触 / 壳层厚度</span>
+              <span id="valBrush3d" class="mono">2</span>
+            </div>
+            <input id="sliderBrush3d" type="range" min="1" max="12" step="0.5" value="2">
+          </div>
+          <label class="toggle-row" style="margin-top: 6px;">
+            <span>实心填充（椭圆 / 椭球 / 长方体）</span>
+            <input id="toggleShapeFill3d" type="checkbox">
+            <span class="switch"></span>
+          </label>
+          <div class="coord-actions" style="margin-top: 8px;">
+            <button id="btnUndo3d" class="pill-btn" disabled>撤销 3D</button>
+            <button id="btnRedo3d" class="pill-btn" disabled>重做 3D</button>
+          </div>
+        </section>
+
+        <section class="panel-section only-3d" data-tab-group="draw">
+          <div class="section-title">3D 发射源精确放置 <span id="valSrcCount3d" class="hint-inline mono">16 / 16</span></div>
+          <div class="coord-inputs-3d">
+            <label class="space-field"><span>X</span><input id="inputSrcX3d" type="number" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Y</span><input id="inputSrcY3d" type="number" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Z</span><input id="inputSrcZ3d" type="number" min="2" max="93" step="1" value="48"></label>
+          </div>
+          <div class="coord-inputs-2col">
+            <label class="space-field"><span>幅</span><input id="inputSrcAmp3d" type="number" min="0.05" max="3" step="0.1" value="1.0"></label>
+            <label class="space-field"><span>相°</span><input id="inputSrcPhase3d" type="number" min="-360" max="360" step="15" value="0"></label>
+          </div>
+          <div class="coord-actions">
+            <button id="btnPlaceSrc3d" class="pill-btn space-apply-btn">放置源</button>
+            <button id="btnClearSrc3d" class="pill-btn">清空源</button>
+          </div>
+          <div id="sourceList3d" class="source-list"></div>
+        </section>
+
+        <section class="panel-section only-3d" data-tab-group="physics">
+          <div class="section-title">3D 探针与示波器 <span id="valProbeCount3d" class="hint-inline mono">1 / 6</span></div>
+          <div class="coord-inputs-3d">
+            <label class="space-field"><span>X</span><input id="inputProbeX3d" type="number" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Y</span><input id="inputProbeY3d" type="number" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Z</span><input id="inputProbeZ3d" type="number" min="2" max="93" step="1" value="62"></label>
+          </div>
+          <div class="probe-actions">
+            <button id="btnAddProbe3d" class="pill-btn space-apply-btn">添加探针</button>
+            <button id="btnPickProbe3d" class="pill-btn">切片点选</button>
+            <button id="btnClearProbes3d" class="pill-btn">清空</button>
+          </div>
+          <div id="probeList3d" class="source-list"></div>
+          <div class="scope-box" style="margin-top: 8px;">
+            <div class="scope-header">
+              <span>3D 多通道波形</span>
+              <span id="probeReadout3d" class="mono">E = 0.00 | A = 0.00</span>
+            </div>
+            <canvas id="scopeCanvas3d" width="260" height="72" title="点击展开交互示波器"></canvas>
+            <button id="btnOpenScope3d" class="pill-btn scope-open-btn">展开交互示波器</button>
+          </div>
+        </section>
+
+        <section class="panel-section only-3d" data-tab-group="physics">
+          <div class="section-title">3D 物理与渲染参数</div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>相控方位角 Azimuth</span>
+              <span id="valAzimuth3d" class="mono">+18°</span>
+            </div>
+            <input id="sliderAzimuth3d" type="range" min="-50" max="50" step="1" value="18">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>相控俯仰角 Elevation</span>
+              <span id="valElevation3d" class="mono">+12°</span>
+            </div>
+            <input id="sliderElevation3d" type="range" min="-50" max="50" step="1" value="12">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>发射频率</span>
+              <span id="valFreq3d" class="mono">0.28</span>
+            </div>
+            <input id="sliderFreq3d" type="range" min="0.14" max="0.42" step="0.01" value="0.28">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>发射源振幅</span>
+              <span id="valAmp3d" class="mono">1.00×</span>
+            </div>
+            <input id="sliderAmp3d" type="range" min="0.10" max="3.00" step="0.05" value="1.00">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>体渲染亮度</span>
+              <span id="valGain3d" class="mono">1.45</span>
+            </div>
+            <input id="sliderGain3d" type="range" min="0.50" max="3.50" step="0.05" value="1.45">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-label">
+              <span>阻尼衰减</span>
+              <span id="valDamping3d" class="mono">0.994</span>
+            </div>
+            <input id="sliderDamping3d" type="range" min="0.980" max="0.998" step="0.001" value="0.994">
+          </div>
+        </section>
+
+        <section class="panel-section only-3d" data-tab-group="physics">
+          <div class="section-title">3D 空间大小 <span id="valSpaceSize3d" class="hint-inline mono">96 × 96 × 96</span></div>
+          <div class="space-grid">
+            <button class="pill-btn space-btn-3d" data-x="64" data-y="64" data-z="64">标准 64³</button>
+            <button class="pill-btn space-btn-3d active" data-x="96" data-y="96" data-z="96">大域 96³</button>
+            <button class="pill-btn space-btn-3d" data-x="160" data-y="88" data-z="160">宽域 160×88×160</button>
+            <button class="pill-btn space-btn-3d" data-x="192" data-y="192" data-z="192">最大 192³</button>
+          </div>
+          <div class="space-inputs">
+            <label class="space-field">
+              <span>X</span>
+              <input id="inputSpaceX3d" type="number" min="24" max="192" step="4" value="96">
+            </label>
+            <label class="space-field">
+              <span>Y</span>
+              <input id="inputSpaceY3d" type="number" min="24" max="192" step="4" value="96">
+            </label>
+            <label class="space-field">
+              <span>Z</span>
+              <input id="inputSpaceZ3d" type="number" min="24" max="192" step="4" value="96">
+            </label>
+            <button id="btnApplySpace3d" class="pill-btn space-apply-btn">应用</button>
+          </div>
+        </section>
+
+        <!-- ==================== 通用：视觉风格 ==================== -->
+        <section class="panel-section" data-tab-group="view">
+          <div class="section-title">视觉风格（2D/3D 同步）</div>
+          <div class="cmap-grid">
+            <button class="pill-btn cmap-btn active" data-cmap="0">赛博霓虹</button>
+            <button class="pill-btn cmap-btn" data-cmap="1">能量干涉</button>
+            <button class="pill-btn cmap-btn" data-cmap="2">热成像</button>
+            <button class="pill-btn cmap-btn" data-cmap="3">极光</button>
+          </div>
+
+          <div class="bg-picker-row">
+            <span class="bg-picker-label">画布底色</span>
+            <div class="bg-swatches">
+              <button class="bg-swatch" data-bg="#060913" title="深空黑" style="background: #060913;"></button>
+              <button class="bg-swatch" data-bg="#0a1628" title="午夜蓝" style="background: #0a1628;"></button>
+              <button class="bg-swatch" data-bg="#140b24" title="暗夜紫" style="background: #140b24;"></button>
+              <button class="bg-swatch" data-bg="#071a16" title="墨翠绿" style="background: #071a16;"></button>
+              <button class="bg-swatch light-swatch active" data-bg="#f4f6fb" title="极简白" style="background: #f4f6fb;"></button>
+              <input id="inputBgColor" type="color" value="#f4f6fb" title="自定义底色">
+            </div>
+          </div>
+
+          <div class="toggle-list">
+            <label class="toggle-row only-2d">
+              <span>粒子干涉场</span>
+              <input id="toggleParticles" type="checkbox" checked>
+              <span class="switch"></span>
+            </label>
+            <label class="toggle-row only-2d">
+              <span>显示场强网格 / 结构标注</span>
+              <input id="toggleOverlay" type="checkbox" checked>
+              <span class="switch"></span>
+            </label>
+
+            <label class="toggle-row only-3d">
+              <span>3D 粒子干涉云</span>
+              <input id="toggleParticles3d" type="checkbox" checked>
+              <span class="switch"></span>
+            </label>
+            <label class="toggle-row only-3d">
+              <span>显示外框与结构</span>
+              <input id="toggleWireframe3d" type="checkbox" checked>
+              <span class="switch"></span>
+            </label>
+          </div>
+        </section>
+
+        <!-- ==================== 通用：场景工程 ==================== -->
+        <section class="panel-section" data-tab-group="view">
+          <div class="section-title">场景工程（保存 / 导入）</div>
+          <div class="coord-actions">
+            <button id="btnExportScene" class="pill-btn space-apply-btn">导出 JSON</button>
+            <button id="btnImportScene" class="pill-btn">导入 JSON</button>
+          </div>
+          <input id="inputImportScene" type="file" accept=".json" hidden>
+          <p class="panel-note">保存当前模式的结构、发射源、探针与物理参数；底色、配色和面板页签会自动记忆。</p>
+        </section>
+
+        <!-- ==================== 2D 专属：探针与示波器 ==================== -->
+        <section class="panel-section only-2d" data-tab-group="physics">
+          <div class="section-title">2D 探针与示波器 <span id="valProbeCount2d" class="hint-inline mono">1 / 6</span></div>
+          <div class="coord-inputs-2col">
+            <label class="size-field"><span>X</span><input id="inputProbeX2d" type="number" step="1" value="480"></label>
+            <label class="size-field"><span>Y</span><input id="inputProbeY2d" type="number" step="1" value="240"></label>
+          </div>
+          <div class="probe-actions">
+            <button id="btnAddProbe2d" class="pill-btn size-apply-btn">添加探针</button>
+            <button id="btnPickProbe2d" class="pill-btn">画布点选</button>
+            <button id="btnClearProbes2d" class="pill-btn">清空</button>
+          </div>
+          <div id="probeList2d" class="source-list"></div>
+          <div class="scope-box" style="margin-top: 8px;">
+            <div class="scope-header">
+              <span>2D 多通道波形</span>
+              <span id="probeReadout" class="mono">E = 0.00 | A = 0.00</span>
+            </div>
+            <canvas id="scopeCanvas" width="260" height="72" title="点击展开交互示波器"></canvas>
+            <button id="btnOpenScope2d" class="pill-btn scope-open-btn">展开交互示波器</button>
+          </div>
+        </section>
+
+        <!-- ==================== 2D 专属：声场合成器 ==================== -->
+        <section class="panel-section only-2d" data-tab-group="physics">
+          <div class="section-title">声场合成器</div>
+          <button id="btnAudioToggle" class="audio-btn">开启声场合成</button>
+
+          <div class="slider-row" style="margin-top: 10px;">
+            <div class="slider-label">
+              <span>音量</span>
+              <span id="valVolume" class="mono">40%</span>
+            </div>
+            <input id="sliderVolume" type="range" min="0" max="1" step="0.01" value="0.40">
+          </div>
+
+          <div class="select-row">
+            <label for="selectSynthMode">音阶 / 音色</label>
+            <select id="selectSynthMode">
+              <option value="pentatonic">空灵五声</option>
+              <option value="cyber">赛博合成</option>
+              <option value="radar">雷达脉冲</option>
+            </select>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+
+    <!-- 悬浮交互示波器（2D / 3D 通用） -->
+    <section id="scopeModal" class="scope-modal glass" hidden aria-label="交互示波器">
+      <div id="scopeModalHeader" class="scope-modal-header">
+        <div class="scope-modal-title">
+          <strong>交互示波器</strong>
+          <span id="scopeModeTag" class="badge badge-mode">2D 探针</span>
+          <span id="scopeCoordBadge" class="hint-inline mono">(0, 0)</span>
+        </div>
+        <button id="btnCloseScope" class="scope-close-btn" title="关闭示波器 (O / Esc)">×</button>
+      </div>
+      <div class="scope-toolbar">
+        <div class="scope-view-group">
+          <button class="pill-btn scope-view-btn" data-scope-view="time">时域</button>
+          <button class="pill-btn scope-view-btn" data-scope-view="fft">频谱 FFT</button>
+          <button class="pill-btn scope-view-btn active" data-scope-view="both">双视图</button>
+        </div>
+        <div class="scope-ctrl-group">
+          <select id="selectScopeWindow" title="采样窗口长度">
+            <option value="64">64 帧</option>
+            <option value="128">128 帧</option>
+            <option value="256" selected>256 帧</option>
+          </select>
+          <button id="btnScopeAutoScale" class="pill-btn active" title="自动 / 固定纵轴量程（固定时可用滚轮缩放）">自动量程</button>
+          <button id="btnScopeHold" class="pill-btn" title="冻结当前波形快照以便精细测量">冻结</button>
+          <button id="btnScopeClear" class="pill-btn" title="清空示波器缓存">清空</button>
+        </div>
+      </div>
+      <div id="scopeChannelBar" class="scope-channel-bar"></div>
+      <div class="scope-metrics">
+        <div class="metric-card"><span>瞬时振幅</span><strong id="smAmp" class="mono">0.000</strong></div>
+        <div class="metric-card"><span>峰值 / Vpp</span><strong id="smPeak" class="mono">0.00 / 0.00</strong></div>
+        <div class="metric-card"><span>有效值 RMS</span><strong id="smRms" class="mono">0.000</strong></div>
+        <div class="metric-card"><span>实测主频 ω</span><strong id="smFreqMeas" class="mono">--</strong></div>
+        <div class="metric-card"><span>激励频率 ω₀</span><strong id="smFreqSrc" class="mono">0.220</strong></div>
+        <div class="metric-card"><span>瞬时能量 E</span><strong id="smEnergy" class="mono">0.000</strong></div>
+      </div>
+      <div class="scope-main-wrap">
+        <canvas id="scopeMainCanvas" width="600" height="240"></canvas>
+      </div>
+      <div id="scopeCursorTip" class="scope-cursor-tip mono">悬停波形查看精确采样点振幅 / 频谱峰值</div>
+    </section>
+
+    <!-- 左下角场强色标与坐标标尺 -->
+    <div id="hudMetrics" class="hud-metrics">
+      <div id="colorbarCard" class="colorbar-card glass">
+        <div id="colorbarGradient" class="colorbar-bar"></div>
+        <div class="colorbar-labels mono">
+          <span id="cbMin">-</span>
+          <span id="cbMid">0</span>
+          <span id="cbMax">+</span>
+        </div>
+        <div id="wavelengthReadout" class="wavelength-readout mono">λ ≈ -- 格</div>
+      </div>
+      <div id="coordHud" class="coord-hud glass mono">坐标 --</div>
+    </div>
+
+    <!-- 底部提示条 -->
+    <footer class="hint-bar glass">
+      <div class="hint-line only-2d">
+        <span>滚轮纯缩放不移计算域</span>
+        <span class="sep">·</span>
+        <span>拖动计算域虚线框/角点可移动或缩放计算范围</span>
+        <span class="sep">·</span>
+        <span>中键或 Shift+拖拽平移</span>
+        <span class="sep">·</span>
+        <span>F 移至视野 / 0 回中心</span>
+        <span class="sep">·</span>
+        <span>Tab 切 3D · Space 暂停 · 1–6 工具</span>
+      </div>
+      <div class="hint-line only-3d">
+        <span>左键：旋转或切片绘制</span>
+        <span class="sep">·</span>
+        <span>滚轮：缩放</span>
+        <span class="sep">·</span>
+        <span>右键/Shift：平移</span>
+        <span class="sep">·</span>
+        <span>Ctrl+Z/Y：撤销重做</span>
+        <span class="sep">·</span>
+        <span>Tab 切 2D · Space 暂停 · C 清波</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="sim.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="presets3d.js" defer></script>
+  <script src="shaders.js" defer></script>
+  <script src="engine3d.js" defer></script>
+  <script src="scope.js" defer></script>
+  <script src="render2d.js" defer></script>
+  <script src="app.js" defer></script>
+  <noscript>
+    <div style="padding:24px;max-width:720px;margin:40px auto;font-family:sans-serif;line-height:1.6;">
+      <h1>电磁波 · 2D/3D 干涉沙盒</h1>
+      <p>这是一个运行在浏览器中的零依赖在线电磁波与粒子干涉仿真工具，支持二维标量 FDTD 与 Maxwell Yee (TMz) 矢量求解器、三维 WebGL2 体积光线步进渲染、双缝衍射、透镜聚焦、相控阵以及最多 6 通道的多探针 FFT 交互示波器。请启用 JavaScript 后使用。</p>
+      <p>An interactive, zero-dependency 2D/3D electromagnetic wave interference sandbox featuring scalar FDTD, Maxwell Yee (TMz), WebGL2 volumetric raymarching, and a multi-probe Radix-2 FFT oscilloscope. Please enable JavaScript to run the simulation.</p>
+    </div>
+  </noscript>
+</body>
+</html>
