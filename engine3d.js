@@ -488,7 +488,33 @@
 
       this.gridSize = [newLayout.nx, newLayout.ny, newLayout.nz];
       this.layout = newLayout;
+      this._resetPboSlots();
       return this.loadPreset(this.currentPreset);
+    }
+
+    _resetPboSlots() {
+      if (!this._pboSlots || !this.gl) return;
+      const gl = this.gl;
+      for (let i = 0; i < this._pboSlots.length; i++) {
+        const slot = this._pboSlots[i];
+        if (slot.sync && typeof gl.deleteSync === 'function') gl.deleteSync(slot.sync);
+        slot.sync = null;
+        slot.count = 0;
+        slot.pending = false;
+      }
+      this._pboWriteIdx = 0;
+    }
+
+    _disablePboFallback() {
+      if (!this._pboSlots || !this.gl) return;
+      const gl = this.gl;
+      for (let i = 0; i < this._pboSlots.length; i++) {
+        const slot = this._pboSlots[i];
+        if (slot.sync && typeof gl.deleteSync === 'function') gl.deleteSync(slot.sync);
+        if (slot.buf && typeof gl.deleteBuffer === 'function') gl.deleteBuffer(slot.buf);
+      }
+      this._pboSlots = null;
+      this._pboWriteIdx = 0;
     }
 
     resize() {
@@ -918,18 +944,18 @@
       if (!this.ready || this.probes3d.length === 0) return [];
       const gl = this.gl;
       const { nx, ny, nz, tilesX } = this.layout;
-      const isFloat = this.stateFormat && this.stateFormat.type === gl.FLOAT;
-      const strideBytes = isFloat ? 16 : 8;
+      const strideBytes = 16; // Always read RGBA32F (gl.FLOAT) per WebGL2 spec for both RGBA32F & RGBA16F FBOs
 
       if (this._pboSlots) {
-        // 1. Harvest completed readback from the previous frame's PBO without stalling the GPU
-        const readSlot = this._pboSlots[1 - this._pboWriteIdx];
-        if (readSlot.pending && readSlot.sync) {
-          const status = gl.clientWaitSync(readSlot.sync, 0, 0);
+        // 1. Harvest ALL completed PBO slots (prevents double-buffer deadlock under GPU jitter)
+        for (let s = 0; s < this._pboSlots.length; s++) {
+          const slot = this._pboSlots[s];
+          if (!slot.pending || !slot.sync) continue;
+          const status = gl.clientWaitSync(slot.sync, 0, 0);
           if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
-            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readSlot.buf);
-            const cnt = Math.min(readSlot.count, this.probes3d.length);
-            if (isFloat) {
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, slot.buf);
+            const cnt = Math.min(slot.count, this.probes3d.length);
+            if (cnt > 0) {
               gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this._probeBufF32, 0, cnt * 4);
               for (let i = 0; i < cnt; i++) {
                 const u = this._probeBufF32[i * 4];
@@ -937,62 +963,72 @@
                 this.probes3d[i].value = Number.isFinite(u) ? u : 0;
                 this.probes3d[i].energy = Number.isFinite(e) && e > 0 ? e : 0;
               }
-            } else {
-              gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this._probeBufU16, 0, cnt * 4);
-              for (let i = 0; i < cnt; i++) {
-                const u = halfToFloat(this._probeBufU16[i * 4]);
-                const e = halfToFloat(this._probeBufU16[i * 4 + 2]);
-                this.probes3d[i].value = Number.isFinite(u) ? u : 0;
-                this.probes3d[i].energy = Number.isFinite(e) && e > 0 ? e : 0;
-              }
             }
             gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-            gl.deleteSync(readSlot.sync);
-            readSlot.sync = null;
-            readSlot.pending = false;
+            gl.deleteSync(slot.sync);
+            slot.sync = null;
+            slot.pending = false;
+          } else if (status === gl.WAIT_FAILED) {
+            gl.deleteSync(slot.sync);
+            slot.sync = null;
+            slot.pending = false;
           }
         }
 
-        // 2. Queue async pack for the current frame into the free PBO slot
-        const writeSlot = this._pboSlots[this._pboWriteIdx];
-        if (!writeSlot.pending) {
+        // 2. Find any free PBO slot starting at _pboWriteIdx and queue async RGBA/FLOAT readPixels
+        let freeIdx = -1;
+        for (let offset = 0; offset < this._pboSlots.length; offset++) {
+          const idx = (this._pboWriteIdx + offset) % this._pboSlots.length;
+          if (!this._pboSlots[idx].pending) {
+            freeIdx = idx;
+            break;
+          }
+        }
+
+        if (freeIdx >= 0) {
+          const writeSlot = this._pboSlots[freeIdx];
           const active = this.pingPong === 0 ? this.stateA : this.stateB;
+          if (typeof gl.getError === 'function') {
+            while (gl.getError() !== gl.NO_ERROR) { /* drain prior errors */ }
+          }
           gl.bindFramebuffer(gl.FRAMEBUFFER, active.fbo);
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, writeSlot.buf);
           const count = Math.min(MAX_PROBES_3D, this.probes3d.length);
           for (let i = 0; i < count; i++) {
             const p = this.probes3d[i];
             const { px, py } = window.WavePresets3D.voxelToAtlasPixel(p.x, p.y, p.z, nx, ny, nz, tilesX);
-            gl.readPixels(px, py, 1, 1, gl.RGBA, isFloat ? gl.FLOAT : gl.HALF_FLOAT, i * strideBytes);
+            gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, i * strideBytes);
           }
           gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-          writeSlot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-          writeSlot.count = count;
-          writeSlot.pending = true;
-          this._pboWriteIdx = 1 - this._pboWriteIdx;
+
+          const glErr = typeof gl.getError === 'function' ? gl.getError() : gl.NO_ERROR;
+          if (glErr !== gl.NO_ERROR) {
+            this._disablePboFallback();
+          } else {
+            writeSlot.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+            if (typeof gl.flush === 'function') gl.flush();
+            writeSlot.count = count;
+            writeSlot.pending = true;
+            this._pboWriteIdx = (freeIdx + 1) % this._pboSlots.length;
+          }
         }
-        return this.probes3d.map((p) => ({ ...p }));
+
+        if (this._pboSlots) {
+          return this.probes3d.map((p) => ({ ...p }));
+        }
       }
 
-      // Sync fallback if PBO / fenceSync unavailable
+      // Sync fallback (always reads gl.FLOAT for both FP32 & FP16 FBOs)
       const active = this.pingPong === 0 ? this.stateA : this.stateB;
       gl.bindFramebuffer(gl.FRAMEBUFFER, active.fbo);
       const out = [];
       for (let i = 0; i < this.probes3d.length; i++) {
         const p = this.probes3d[i];
         const { px, py } = window.WavePresets3D.voxelToAtlasPixel(p.x, p.y, p.z, nx, ny, nz, tilesX);
-        let u = 0;
-        let e = 0;
-        if (isFloat) {
-          gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, this._probeBufF32);
-          u = this._probeBufF32[0];
-          e = this._probeBufF32[2];
-        } else {
-          gl.readPixels(px, py, 1, 1, gl.RGBA, gl.HALF_FLOAT, this._probeBufU16);
-          u = halfToFloat(this._probeBufU16[0]);
-          e = halfToFloat(this._probeBufU16[2]);
-        }
+        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.FLOAT, this._probeBufF32);
+        const u = this._probeBufF32[0];
+        const e = this._probeBufF32[2];
         p.value = Number.isFinite(u) ? u : 0;
         p.energy = Number.isFinite(e) && e > 0 ? e : 0;
         out.push({ ...p });
