@@ -167,8 +167,11 @@
   }
 
   class WaveEngine3D {
-    constructor(canvas) {
+    constructor(canvas, options) {
       this.canvas = canvas;
+      const opts = options || {};
+      const initSize = Number(opts.defaultGrid) ? Math.max(24, Math.min(192, Math.round(Number(opts.defaultGrid)))) : 96;
+      this.maxDpr = Number(opts.maxDpr) ? Math.max(1, Math.min(2, Number(opts.maxDpr))) : 2;
       this.gl = null;
       this.precisionLabel = 'N/A';
       this.ready = false;
@@ -178,8 +181,8 @@
       this.viewH = 720;
       this.dpr = 1;
 
-      this.gridSize = [96, 96, 96];
-      this.layout = window.WavePresets3D.computeAtlasLayout(96, 96, 96);
+      this.gridSize = [initSize, initSize, initSize];
+      this.layout = window.WavePresets3D.computeAtlasLayout(initSize, initSize, initSize);
       this.stateFormat = null;
 
       this.time = 0;
@@ -190,7 +193,9 @@
       this.redoStack3d = [];
       this.maxHistory3d = 30;
       this.shapePreview3d = null;
-      this.probes3d = [{ x: 48, y: 48, z: 62, label: 'P1', value: 0, energy: 0 }];
+      const halfSize = Math.floor(initSize / 2);
+      const probeZ = Math.min(initSize - 4, Math.round(initSize * 0.65));
+      this.probes3d = [{ x: halfSize, y: halfSize, z: probeZ, label: 'P1', value: 0, energy: 0 }];
       this._probeBufF32 = new Float32Array(MAX_PROBES_3D * 4);
       this._probeBufU16 = new Uint16Array(MAX_PROBES_3D * 4);
       this._lineBuf = new Float32Array(2048 * 7);
@@ -207,7 +212,7 @@
         gain: 1.45,
         renderMode: 0, // 0: vol+slice, 1: vol only, 2: slice only
         sliceAxis: 1,  // 0: X, 1: Y, 2: Z
-        slicePos: 48,
+        slicePos: halfSize,
         cmap: 0,
         showParticles: true,
         showWireframe: true,
@@ -490,7 +495,7 @@
       if (!this.gl) return;
       this.viewW = Math.max(1, window.innerWidth);
       this.viewH = Math.max(1, window.innerHeight);
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.maxDpr || 2);
       this.canvas.width = Math.floor(this.viewW * this.dpr);
       this.canvas.height = Math.floor(this.viewH * this.dpr);
       this._updateMatrices();

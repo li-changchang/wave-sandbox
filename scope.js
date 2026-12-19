@@ -210,6 +210,8 @@
       this.elBtnClose = el('btnCloseScope');
       this.elSelectWin = el('selectScopeWindow');
       this.elBtnAuto = el('btnScopeAutoScale');
+      this.elBtnZoomIn = el('btnScopeZoomIn');
+      this.elBtnZoomOut = el('btnScopeZoomOut');
       this.elBtnHold = el('btnScopeHold');
       this.elBtnClear = el('btnScopeClear');
       this.elAmp = el('smAmp');
@@ -254,6 +256,9 @@
         });
       }
 
+      if (this.elBtnZoomIn) this.elBtnZoomIn.addEventListener('click', () => this._adjustScale(0.82));
+      if (this.elBtnZoomOut) this.elBtnZoomOut.addEventListener('click', () => this._adjustScale(1.22));
+
       if (this.elBtnHold) {
         this.elBtnHold.addEventListener('click', () => {
           this.hold = !this.hold;
@@ -276,27 +281,39 @@
       }
 
       if (this.elMainCanvas) {
-        this.elMainCanvas.addEventListener('pointermove', (e) => {
+        const updateHoverFromPointer = (e) => {
           const rect = this.elMainCanvas.getBoundingClientRect();
           this.hoverNormX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
           this.hoverNormY = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
           this.renderInteractive();
+        };
+        this._scrubbing = false;
+        this.elMainCanvas.addEventListener('pointerdown', (e) => {
+          this._scrubbing = true;
+          if (this.elMainCanvas.setPointerCapture) this.elMainCanvas.setPointerCapture(e.pointerId);
+          updateHoverFromPointer(e);
         });
-        this.elMainCanvas.addEventListener('pointerleave', () => {
+        this.elMainCanvas.addEventListener('pointermove', (e) => {
+          if (e.pointerType === 'touch' && !this._scrubbing) return;
+          updateHoverFromPointer(e);
+        });
+        const stopScrub = (e) => {
+          this._scrubbing = false;
+          if (e.pointerId !== undefined && this.elMainCanvas.hasPointerCapture && this.elMainCanvas.hasPointerCapture(e.pointerId)) {
+            this.elMainCanvas.releasePointerCapture(e.pointerId);
+          }
+        };
+        this.elMainCanvas.addEventListener('pointerup', stopScrub);
+        this.elMainCanvas.addEventListener('pointercancel', stopScrub);
+        this.elMainCanvas.addEventListener('pointerleave', (e) => {
+          if (e.pointerType === 'touch') return;
           this.hoverNormX = null;
           this.hoverNormY = null;
           this.renderInteractive();
         });
         this.elMainCanvas.addEventListener('wheel', (e) => {
           e.preventDefault();
-          if (this.autoScale) {
-            this.autoScale = false;
-            if (this.elBtnAuto) this.elBtnAuto.classList.remove('active');
-          }
-          const factor = e.deltaY > 0 ? 1.15 : 0.87;
-          this.fixedScale = Math.max(0.15, Math.min(8.0, this.fixedScale * factor));
-          if (this.elBtnAuto) this.elBtnAuto.textContent = `固定 ±${this.fixedScale.toFixed(2)}`;
-          this.renderInteractive();
+          this._adjustScale(e.deltaY > 0 ? 1.15 : 0.87);
         }, { passive: false });
       }
 
@@ -304,6 +321,7 @@
         let dragging = false;
         let sx = 0, sy = 0, ox = 0, oy = 0;
         this.elHeader.addEventListener('pointerdown', (e) => {
+          if (window.innerWidth <= 720) return;
           if (e.target && e.target.closest('button')) return;
           dragging = true;
           const rect = this.elModal.getBoundingClientRect();
@@ -330,6 +348,16 @@
         this.elHeader.addEventListener('pointerup', stopDrag);
         this.elHeader.addEventListener('pointercancel', stopDrag);
       }
+    }
+
+    _adjustScale(factor) {
+      if (this.autoScale) {
+        this.autoScale = false;
+        if (this.elBtnAuto) this.elBtnAuto.classList.remove('active');
+      }
+      this.fixedScale = Math.max(0.15, Math.min(8.0, this.fixedScale * factor));
+      if (this.elBtnAuto) this.elBtnAuto.textContent = `固定 ±${this.fixedScale.toFixed(2)}`;
+      this.renderInteractive();
     }
 
     _captureFrozen() {
@@ -517,7 +545,7 @@
       d.channels.forEach((ch) => {
         const pill = document.createElement('button');
         pill.className = 'channel-pill' + (ch.idx === d.activeIdx ? ' active' : '') + (ch.hidden ? ' muted' : '');
-        pill.title = '单击切换主测通道；Shift+单击显隐通道';
+        pill.title = '单击切换主测通道；再次点击或 Shift+单击显隐通道';
         const dot = document.createElement('span');
         dot.className = 'probe-dot';
         dot.style.background = ch.color;
@@ -526,7 +554,8 @@
         pill.appendChild(dot);
         pill.appendChild(txt);
         pill.addEventListener('click', (e) => {
-          if (e.shiftKey) {
+          const isCurrentActive = (d.is3d ? this.activeIdx3d : this.activeIdx2d) === ch.idx;
+          if (e.shiftKey || isCurrentActive) {
             if (hiddenSet.has(ch.idx)) hiddenSet.delete(ch.idx);
             else hiddenSet.add(ch.idx);
           } else {

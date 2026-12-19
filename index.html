@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="google-site-verification" content="W1L9b-0P6Tpar-F1rbc2w4JttaPoXz9-Z8FDz8k-y_Q" />
   <title>电磁波 · 2D/3D 干涉沙盒 | 在线 FDTD / Maxwell Yee 波动仿真</title>
   <meta name="description" content="零依赖在线 2D/3D 电磁波与粒子干涉沙盒：支持二维标量 FDTD 与 Maxwell Yee (TMz) 矢量求解器、三维 WebGL2 体积光线步进仿真、双缝衍射、透镜聚焦、相控阵与多探针 FFT 交互示波器。">
@@ -107,6 +107,10 @@
 
     <!-- 右侧可折叠控制台 -->
     <aside id="controlPanel" class="control-panel glass" data-panel-tab="draw">
+      <div class="drawer-handle-bar">
+        <span class="drawer-grip" aria-hidden="true"></span>
+        <button id="btnDrawerClose" class="drawer-close-btn" type="button" title="收起控制面板">收起</button>
+      </div>
       <nav class="panel-tabs" role="tablist" aria-label="控制台分组">
         <button class="panel-tab active" data-tab="draw" role="tab">绘制</button>
         <button class="panel-tab" data-tab="physics" role="tab">物理</button>
@@ -221,11 +225,11 @@
           <div class="size-inputs">
             <label class="size-field">
               <span>宽</span>
-              <input id="inputGridW" type="number" min="120" max="640" step="10" value="640">
+              <input id="inputGridW" type="number" inputmode="numeric" min="120" max="640" step="10" value="640">
             </label>
             <label class="size-field">
               <span>高</span>
-              <input id="inputGridH" type="number" min="90" max="480" step="10" value="480">
+              <input id="inputGridH" type="number" inputmode="numeric" min="90" max="480" step="10" value="480">
             </label>
             <button id="btnApplySize" class="pill-btn size-apply-btn">应用</button>
           </div>
@@ -244,10 +248,10 @@
         <section class="panel-section only-2d" data-tab-group="draw">
           <div class="section-title">2D 发射源精确放置 <span id="valSrcCount2d" class="hint-inline mono">8 源</span></div>
           <div class="coord-inputs-2d">
-            <label class="size-field"><span>X</span><input id="inputSrcX2d" type="number" step="1" value="320"></label>
-            <label class="size-field"><span>Y</span><input id="inputSrcY2d" type="number" step="1" value="240"></label>
-            <label class="size-field"><span>幅</span><input id="inputSrcAmp2d" type="number" min="0.05" max="3" step="0.1" value="1.0"></label>
-            <label class="size-field"><span>相°</span><input id="inputSrcPhase2d" type="number" min="-360" max="360" step="15" value="0"></label>
+            <label class="size-field"><span>X</span><input id="inputSrcX2d" type="number" inputmode="numeric" step="1" value="320"></label>
+            <label class="size-field"><span>Y</span><input id="inputSrcY2d" type="number" inputmode="numeric" step="1" value="240"></label>
+            <label class="size-field"><span>幅</span><input id="inputSrcAmp2d" type="number" inputmode="decimal" min="0.05" max="3" step="0.1" value="1.0"></label>
+            <label class="size-field"><span>相°</span><input id="inputSrcPhase2d" type="number" inputmode="decimal" min="-360" max="360" step="15" value="0"></label>
           </div>
           <div class="coord-actions">
             <button id="btnPlaceSrc2d" class="pill-btn size-apply-btn">放置源</button>
@@ -340,13 +344,13 @@
         <section class="panel-section only-3d" data-tab-group="draw">
           <div class="section-title">3D 发射源精确放置 <span id="valSrcCount3d" class="hint-inline mono">16 / 16</span></div>
           <div class="coord-inputs-3d">
-            <label class="space-field"><span>X</span><input id="inputSrcX3d" type="number" min="2" max="93" step="1" value="48"></label>
-            <label class="space-field"><span>Y</span><input id="inputSrcY3d" type="number" min="2" max="93" step="1" value="48"></label>
-            <label class="space-field"><span>Z</span><input id="inputSrcZ3d" type="number" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>X</span><input id="inputSrcX3d" type="number" inputmode="numeric" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Y</span><input id="inputSrcY3d" type="number" inputmode="numeric" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Z</span><input id="inputSrcZ3d" type="number" inputmode="numeric" min="2" max="93" step="1" value="48"></label>
           </div>
           <div class="coord-inputs-2col">
-            <label class="space-field"><span>幅</span><input id="inputSrcAmp3d" type="number" min="0.05" max="3" step="0.1" value="1.0"></label>
-            <label class="space-field"><span>相°</span><input id="inputSrcPhase3d" type="number" min="-360" max="360" step="15" value="0"></label>
+            <label class="space-field"><span>幅</span><input id="inputSrcAmp3d" type="number" inputmode="decimal" min="0.05" max="3" step="0.1" value="1.0"></label>
+            <label class="space-field"><span>相°</span><input id="inputSrcPhase3d" type="number" inputmode="decimal" min="-360" max="360" step="15" value="0"></label>
           </div>
           <div class="coord-actions">
             <button id="btnPlaceSrc3d" class="pill-btn space-apply-btn">放置源</button>
@@ -358,9 +362,9 @@
         <section class="panel-section only-3d" data-tab-group="physics">
           <div class="section-title">3D 探针与示波器 <span id="valProbeCount3d" class="hint-inline mono">1 / 6</span></div>
           <div class="coord-inputs-3d">
-            <label class="space-field"><span>X</span><input id="inputProbeX3d" type="number" min="2" max="93" step="1" value="48"></label>
-            <label class="space-field"><span>Y</span><input id="inputProbeY3d" type="number" min="2" max="93" step="1" value="48"></label>
-            <label class="space-field"><span>Z</span><input id="inputProbeZ3d" type="number" min="2" max="93" step="1" value="62"></label>
+            <label class="space-field"><span>X</span><input id="inputProbeX3d" type="number" inputmode="numeric" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Y</span><input id="inputProbeY3d" type="number" inputmode="numeric" min="2" max="93" step="1" value="48"></label>
+            <label class="space-field"><span>Z</span><input id="inputProbeZ3d" type="number" inputmode="numeric" min="2" max="93" step="1" value="62"></label>
           </div>
           <div class="probe-actions">
             <button id="btnAddProbe3d" class="pill-btn space-apply-btn">添加探针</button>
@@ -441,15 +445,15 @@
           <div class="space-inputs">
             <label class="space-field">
               <span>X</span>
-              <input id="inputSpaceX3d" type="number" min="24" max="192" step="4" value="96">
+              <input id="inputSpaceX3d" type="number" inputmode="numeric" min="24" max="192" step="4" value="96">
             </label>
             <label class="space-field">
               <span>Y</span>
-              <input id="inputSpaceY3d" type="number" min="24" max="192" step="4" value="96">
+              <input id="inputSpaceY3d" type="number" inputmode="numeric" min="24" max="192" step="4" value="96">
             </label>
             <label class="space-field">
               <span>Z</span>
-              <input id="inputSpaceZ3d" type="number" min="24" max="192" step="4" value="96">
+              <input id="inputSpaceZ3d" type="number" inputmode="numeric" min="24" max="192" step="4" value="96">
             </label>
             <button id="btnApplySpace3d" class="pill-btn space-apply-btn">应用</button>
           </div>
@@ -517,8 +521,8 @@
         <section class="panel-section only-2d" data-tab-group="physics">
           <div class="section-title">2D 探针与示波器 <span id="valProbeCount2d" class="hint-inline mono">1 / 6</span></div>
           <div class="coord-inputs-2col">
-            <label class="size-field"><span>X</span><input id="inputProbeX2d" type="number" step="1" value="480"></label>
-            <label class="size-field"><span>Y</span><input id="inputProbeY2d" type="number" step="1" value="240"></label>
+            <label class="size-field"><span>X</span><input id="inputProbeX2d" type="number" inputmode="numeric" step="1" value="480"></label>
+            <label class="size-field"><span>Y</span><input id="inputProbeY2d" type="number" inputmode="numeric" step="1" value="240"></label>
           </div>
           <div class="probe-actions">
             <button id="btnAddProbe2d" class="pill-btn size-apply-btn">添加探针</button>
@@ -585,6 +589,8 @@
             <option value="256" selected>256 帧</option>
           </select>
           <button id="btnScopeAutoScale" class="pill-btn active" title="自动 / 固定纵轴量程（固定时可用滚轮缩放）">自动量程</button>
+          <button id="btnScopeZoomIn" class="pill-btn" title="放大纵轴灵敏度">Y+</button>
+          <button id="btnScopeZoomOut" class="pill-btn" title="缩小纵轴灵敏度">Y-</button>
           <button id="btnScopeHold" class="pill-btn" title="冻结当前波形快照以便精细测量">冻结</button>
           <button id="btnScopeClear" class="pill-btn" title="清空示波器缓存">清空</button>
         </div>
@@ -616,6 +622,18 @@
         <div id="wavelengthReadout" class="wavelength-readout mono">λ ≈ -- 格</div>
       </div>
       <div id="coordHud" class="coord-hud glass mono">坐标 --</div>
+    </div>
+
+    <!-- 移动端收起面板时的底部快捷工具栏 -->
+    <div id="mobileQuickBar" class="mobile-quick-bar glass" aria-label="快捷工具栏">
+      <button class="mq-btn only-2d active" data-mq-tool="pulse" type="button">脉冲</button>
+      <button class="mq-btn only-2d" data-mq-tool="source" type="button">源</button>
+      <button class="mq-btn only-2d" data-mq-tool="wall" type="button">金属</button>
+      <button class="mq-btn only-2d" data-mq-tool="dielectric" type="button">透镜</button>
+      <button class="mq-btn only-2d" data-mq-tool="erase" type="button">擦除</button>
+      <button class="mq-btn only-3d active" data-mq-interact="orbit" type="button">旋转</button>
+      <button class="mq-btn only-3d" data-mq-interact="draw" type="button">绘制</button>
+      <button id="btnMobileOpenPanel" class="mq-btn mq-primary" type="button">参数</button>
     </div>
 
     <!-- 底部提示条 -->

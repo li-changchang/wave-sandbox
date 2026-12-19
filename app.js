@@ -4,6 +4,13 @@
   const PREFS_KEY = 'wave_sandbox_prefs_v1';
   const DEFAULT_2D_W = 640;
   const DEFAULT_2D_H = 480;
+  const isMobileViewport = () => window.matchMedia && window.matchMedia('(max-width: 768px), (pointer: coarse) and (max-width: 980px)').matches;
+  const isMobile = isMobileViewport();
+  const INITIAL_2D_W = isMobile ? 400 : DEFAULT_2D_W;
+  const INITIAL_2D_H = isMobile ? 300 : DEFAULT_2D_H;
+  const MAX_DPR_2D = isMobile ? 1.5 : 2;
+  const MAX_DPR_3D = isMobile ? 1.5 : 2;
+  const DEFAULT_3D_GRID = isMobile ? 64 : 96;
   const TOOL_KEYS = { '1': 'pulse', '2': 'source', '3': 'wall', '4': 'dielectric', '5': 'absorber', '6': 'erase' };
 
   const el = (id) => document.getElementById(id);
@@ -33,6 +40,8 @@
   const btnClearWaves = el('btnClearWaves');
   const btnSnapshot = el('btnSnapshot');
   const btnTogglePanel = el('btnTogglePanel');
+  const btnDrawerClose = el('btnDrawerClose');
+  const btnMobileOpenPanel = el('btnMobileOpenPanel');
 
   // 2D DOM
   const btnSolverScalar = el('btnSolverScalar');
@@ -145,7 +154,7 @@
     isLightBg: true
   };
 
-  const sim = new window.WaveSim(DEFAULT_2D_W, DEFAULT_2D_H, 1900);
+  const sim = new window.WaveSim(INITIAL_2D_W, INITIAL_2D_H, isMobile ? 1200 : 1900);
   const audio = new window.WaveAudio();
   const renderer2d = new window.WaveRenderer2D(waveCanvas, sim);
 
@@ -193,6 +202,11 @@
   let pickProbe2d = false;
   let pickProbe3d = false;
   let toastTimer = null;
+  let hiddenPaused = Boolean(document.hidden);
+  const activePointers2d = new Map();
+  const pinch2d = { active: false, prevDist: 0, prevMidX: 0, prevMidY: 0, downTime: 0, pushedUndo: false, movedSingle: false };
+  const activePointers3d = new Map();
+  const pinch3d = { active: false, prevDist: 0, prevMidX: 0, prevMidY: 0 };
 
   function loadPrefs() {
     try {
@@ -211,13 +225,13 @@
     } catch (_) { /* ignore */ }
   }
 
-  function showToast(msg, kind = 'info') {
+  function showToast(msg, kind = 'info', durationMs = 2400) {
     if (!toastBanner) return;
     toastBanner.textContent = msg;
     toastBanner.className = 'toast-banner glass' + (kind === 'warn' ? ' toast-warn' : kind === 'error' ? ' toast-error' : '');
     toastBanner.hidden = false;
     if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastBanner.hidden = true; }, 2400);
+    toastTimer = setTimeout(() => { toastBanner.hidden = true; }, durationMs);
   }
 
   const scope = new window.WaveScope({
@@ -504,6 +518,7 @@
       }
     }
     document.querySelectorAll('.interact-btn-3d').forEach((btn) => btn.classList.toggle('active', btn.dataset.interact === interactMode3d));
+    document.querySelectorAll('[data-mq-interact]').forEach((btn) => btn.classList.toggle('active', btn.dataset.mqInteract === interactMode3d));
     const isCross = interactMode3d === 'draw' || pickProbe3d;
     glCanvas.classList.toggle('mode-draw', isCross);
     glCanvas.style.cursor = pickProbe3d ? 'cell' : interactMode3d === 'draw' ? 'crosshair' : 'grab';
@@ -569,7 +584,7 @@
       return engine3d;
     }
     init3dTried = true;
-    engine3d = new window.WaveEngine3D(glCanvas);
+    engine3d = new window.WaveEngine3D(glCanvas, { defaultGrid: DEFAULT_3D_GRID, maxDpr: MAX_DPR_3D });
     caps3d = engine3d.getCapabilities();
     if (!caps3d.ready) {
       fallbackBanner.hidden = false;
@@ -664,9 +679,10 @@
   };
 
   function resizeViewport() {
-    viewW = window.innerWidth;
-    viewH = window.innerHeight;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const vv = window.visualViewport;
+    viewW = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+    viewH = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
+    dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR_2D);
     waveCanvas.width = Math.floor(viewW * dpr);
     waveCanvas.height = Math.floor(viewH * dpr);
     renderer2d.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -674,6 +690,8 @@
   }
   resizeViewport();
   window.addEventListener('resize', resizeViewport);
+  window.addEventListener('orientationchange', () => setTimeout(resizeViewport, 120));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', resizeViewport);
 
   function updateZoomLabel2d() {
     const lbl = btnResetView.querySelector('.btn-label');
@@ -732,10 +750,11 @@
     return { rect, pill: { x: pillX, y: pillY, w: pillW, h: pillH } };
   }
 
-  function hitTestComputeBox2d(sx, sy) {
+  function hitTestComputeBox2d(sx, sy, isTouch = false) {
     const { rect, pill } = getComputeBoxScreen2d();
-    if (sx >= pill.x && sx <= pill.x + pill.w && sy >= pill.y && sy <= pill.y + pill.h) return 'move';
-    const cr = 11;
+    const pad = isTouch ? 8 : 0;
+    if (sx >= pill.x - pad && sx <= pill.x + pill.w + pad && sy >= pill.y - pad && sy <= pill.y + pill.h + pad) return 'move';
+    const cr = isTouch ? 22 : 11;
     const nearL = Math.abs(sx - rect.x) <= cr;
     const nearR = Math.abs(sx - (rect.x + rect.w)) <= cr;
     const nearT = Math.abs(sy - rect.y) <= cr;
@@ -744,7 +763,7 @@
     if (nearR && nearT) return 'ne';
     if (nearL && nearB) return 'sw';
     if (nearR && nearB) return 'se';
-    const eb = 8;
+    const eb = isTouch ? 18 : 8;
     const inX = sx >= rect.x - eb && sx <= rect.x + rect.w + eb;
     const inY = sy >= rect.y - eb && sy <= rect.y + rect.h + eb;
     if (inX && Math.abs(sy - rect.y) <= eb) return 'n';
@@ -806,6 +825,7 @@
     if (pickProbe2d) setPickProbe2d(false);
     state2d.tool = tool;
     document.querySelectorAll('.tool-btn').forEach((btn) => btn.classList.toggle('active', btn.dataset.tool === tool));
+    document.querySelectorAll('[data-mq-tool]').forEach((btn) => btn.classList.toggle('active', btn.dataset.mqTool === tool));
   }
 
   const performUndo2d = () => { if (sim.undo()) updateHistoryButtons2d(); };
@@ -842,12 +862,21 @@
     }
   });
 
-  btnTogglePanel.addEventListener('click', () => {
-    shared.panelCollapsed = !shared.panelCollapsed;
+  function setPanelCollapsed(collapsed) {
+    shared.panelCollapsed = Boolean(collapsed);
     controlPanel.classList.toggle('collapsed', shared.panelCollapsed);
     appShell.classList.toggle('panel-is-collapsed', shared.panelCollapsed);
     btnTogglePanel.querySelector('.btn-label').textContent = shared.panelCollapsed ? '展开面板' : '收起面板';
     btnTogglePanel.title = shared.panelCollapsed ? '展开控制台' : '收起控制台';
+  }
+  btnTogglePanel.addEventListener('click', () => setPanelCollapsed(!shared.panelCollapsed));
+  if (btnDrawerClose) btnDrawerClose.addEventListener('click', () => setPanelCollapsed(true));
+  if (btnMobileOpenPanel) btnMobileOpenPanel.addEventListener('click', () => setPanelCollapsed(false));
+  document.querySelectorAll('[data-mq-tool]').forEach((btn) => {
+    btn.addEventListener('click', () => setTool2d(btn.dataset.mqTool));
+  });
+  document.querySelectorAll('[data-mq-interact]').forEach((btn) => {
+    btn.addEventListener('click', () => setInteractMode3d(btn.dataset.mqInteract));
   });
 
   document.querySelectorAll('.panel-tab').forEach((btn) => btn.addEventListener('click', () => setPanelTab(btn.dataset.tab)));
@@ -1024,12 +1053,13 @@
   sliderVolume.addEventListener('input', () => { const v = Number(sliderVolume.value); audio.setVolume(v); valVolume.textContent = Math.round(v * 100) + '%'; });
   selectSynthMode.addEventListener('change', () => audio.setMode(selectSynthMode.value));
 
-  function findProbeNear2d(clientX, clientY) {
+  function findProbeNear2d(clientX, clientY, isTouch = false) {
     const rect = waveCanvas.getBoundingClientRect();
     const px = clientX - rect.left, py = clientY - rect.top;
+    const hitR = isTouch ? 26 : 18;
     for (let i = 0; i < sim.probes.length; i++) {
       const vp = worldToScreen2d(sim.probes[i].x, sim.probes[i].y);
-      if (Math.hypot(vp.x - px, vp.y - py) <= 18) return sim.probes[i];
+      if (Math.hypot(vp.x - px, vp.y - py) <= hitR) return sim.probes[i];
     }
     return null;
   }
@@ -1090,8 +1120,43 @@
     zoomAt2d(e.clientX, e.clientY, Math.max(0.75, Math.min(1.35, Math.exp(-e.deltaY * 0.0014))));
   }, { passive: false });
 
+  function readTwoPointers(map) {
+    const iter = map.values();
+    const p1 = iter.next().value;
+    const p2 = iter.next().value;
+    return {
+      midX: (p1.x + p2.x) * 0.5,
+      midY: (p1.y + p2.y) * 0.5,
+      dist: Math.hypot(p2.x - p1.x, p2.y - p1.y)
+    };
+  }
+
   waveCanvas.addEventListener('pointerdown', (e) => {
     waveCanvas.setPointerCapture(e.pointerId);
+    const isTouch = e.pointerType === 'touch';
+    if (isTouch) {
+      activePointers2d.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers2d.size >= 2) {
+        if (!pinch2d.active && pinch2d.pushedUndo && !pinch2d.movedSingle && (performance.now() - pinch2d.downTime < 220)) {
+          sim.undo();
+          updateHistoryButtons2d();
+        }
+        state2d.pointerDown = false;
+        state2d.draggingProbe = null;
+        state2d.shapeDrag = null;
+        state2d.boxDrag = null;
+        state2d.isPanning = false;
+        state2d.lastGridPos = null;
+        waveCanvas.classList.remove('panning');
+        const pair = readTwoPointers(activePointers2d);
+        pinch2d.active = true;
+        pinch2d.prevDist = pair.dist;
+        pinch2d.prevMidX = pair.midX;
+        pinch2d.prevMidY = pair.midY;
+        return;
+      }
+      if (pinch2d.active) return;
+    }
     if (e.button === 1 || (e.button === 0 && e.shiftKey)) {
       e.preventDefault();
       state2d.isPanning = true;
@@ -1103,11 +1168,12 @@
     const g = clientToGrid2d(e.clientX, e.clientY);
     state2d.hoverGridPos = g;
     if (e.button === 0) {
-      const hitProbe = findProbeNear2d(e.clientX, e.clientY);
+      const hitProbe = findProbeNear2d(e.clientX, e.clientY, isTouch);
       if (hitProbe) {
         state2d.pointerDown = true; state2d.pointerButton = e.button; state2d.lastGridPos = g;
         sim.pushUndo(); updateHistoryButtons2d();
         state2d.draggingProbe = hitProbe;
+        pinch2d.downTime = performance.now(); pinch2d.pushedUndo = true; pinch2d.movedSingle = false;
         return;
       }
       if (pickProbe2d) {
@@ -1121,7 +1187,7 @@
         return;
       }
       const rect = waveCanvas.getBoundingClientRect();
-      const hitHandle = hitTestComputeBox2d(e.clientX - rect.left, e.clientY - rect.top);
+      const hitHandle = hitTestComputeBox2d(e.clientX - rect.left, e.clientY - rect.top, isTouch);
       if (hitHandle) {
         const startBounds = { ox: sim.originX, oy: sim.originY, w: sim.width, h: sim.height };
         state2d.boxDrag = { handle: hitHandle, startClient: { x: e.clientX, y: e.clientY }, startBounds, previewBounds: hitHandle === 'move' ? null : { ...startBounds } };
@@ -1136,11 +1202,35 @@
       state2d.shapeDrag = { shape: state2d.drawShape, tool: eff, startWorld: { x: g.x, y: g.y }, currWorld: { x: g.x, y: g.y } };
       return;
     }
+    pinch2d.downTime = performance.now();
+    pinch2d.movedSingle = false;
+    pinch2d.pushedUndo = isMat;
     if (isMat) { sim.pushUndo(); updateHistoryButtons2d(); }
     applyToolAt2d(g, false);
   });
 
   waveCanvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' && activePointers2d.has(e.pointerId)) {
+      activePointers2d.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pinch2d.active) {
+      if (activePointers2d.size >= 2) {
+        const pair = readTwoPointers(activePointers2d);
+        const cellPx = Math.max(1e-6, getCellPx2d());
+        state2d.camX -= (pair.midX - pinch2d.prevMidX) / cellPx;
+        state2d.camY -= (pair.midY - pinch2d.prevMidY) / cellPx;
+        if (pinch2d.prevDist > 4 && pair.dist > 4) {
+          zoomAt2d(pair.midX, pair.midY, Math.max(0.7, Math.min(1.4, pair.dist / pinch2d.prevDist)));
+        }
+        if (state2d.computeMode === 'follow') syncWindowToCamera();
+        else updateModeBadge();
+        pinch2d.prevDist = pair.dist;
+        pinch2d.prevMidX = pair.midX;
+        pinch2d.prevMidY = pair.midY;
+      }
+      return;
+    }
+    if (state2d.pointerDown) pinch2d.movedSingle = true;
     if (state2d.shapeDrag) {
       const g = clientToGrid2d(e.clientX, e.clientY);
       state2d.shapeDrag.currWorld = snapShapeEnd2d(state2d.shapeDrag.startWorld, g, state2d.shapeDrag.shape, e.altKey);
@@ -1185,6 +1275,14 @@
   });
 
   function endPointer2d(e) {
+    if (e && e.pointerId !== undefined) activePointers2d.delete(e.pointerId);
+    if (pinch2d.active) {
+      if (activePointers2d.size === 0) pinch2d.active = false;
+      pinch2d.pushedUndo = false;
+      if (e && e.pointerId !== undefined && waveCanvas.hasPointerCapture(e.pointerId)) waveCanvas.releasePointerCapture(e.pointerId);
+      return;
+    }
+    pinch2d.pushedUndo = false;
     if (state2d.shapeDrag) {
       const sd = state2d.shapeDrag;
       const { x: x0, y: y0 } = sd.startWorld, { x: x1, y: y1 } = sd.currWorld;
@@ -1338,9 +1436,32 @@
     });
   }
 
+  glCanvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    showToast('3D 渲染上下文已暂时释放，切换回页面将自动恢复', 'warn', 3500);
+  });
+  glCanvas.addEventListener('webglcontextrestored', () => {
+    showToast('3D 渲染上下文已恢复');
+    if (engine3d && caps3d && caps3d.ready) engine3d.resize();
+  });
   glCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
   glCanvas.addEventListener('pointerdown', (e) => {
     glCanvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      activePointers3d.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activePointers3d.size >= 2) {
+        drag3d = false;
+        shapeDrag3d = null;
+        if (engine3d) engine3d.shapePreview3d = null;
+        const pair = readTwoPointers(activePointers3d);
+        pinch3d.active = true;
+        pinch3d.prevDist = pair.dist;
+        pinch3d.prevMidX = pair.midX;
+        pinch3d.prevMidY = pair.midY;
+        return;
+      }
+      if (pinch3d.active) return;
+    }
     if (pickProbe3d && e.button === 0 && !e.shiftKey && engine3d && caps3d && caps3d.ready) {
       const hit = engine3d.pickSliceVoxel(e.clientX, e.clientY);
       const res = engine3d.addProbe3d(hit.x, hit.y, hit.z);
@@ -1367,6 +1488,22 @@
   });
 
   glCanvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' && activePointers3d.has(e.pointerId)) {
+      activePointers3d.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pinch3d.active) {
+      if (activePointers3d.size >= 2 && engine3d && caps3d && caps3d.ready) {
+        const pair = readTwoPointers(activePointers3d);
+        engine3d.pan(pair.midX - pinch3d.prevMidX, pair.midY - pinch3d.prevMidY);
+        if (pinch3d.prevDist > 4 && pair.dist > 4) {
+          engine3d.zoom(Math.max(0.75, Math.min(1.35, pinch3d.prevDist / pair.dist)));
+        }
+        pinch3d.prevDist = pair.dist;
+        pinch3d.prevMidX = pair.midX;
+        pinch3d.prevMidY = pair.midY;
+      }
+      return;
+    }
     if (!engine3d || !caps3d || !caps3d.ready) return;
     if (coordHud) {
       const hh = engine3d.pickSliceVoxel(e.clientX, e.clientY);
@@ -1387,6 +1524,12 @@
   });
 
   function endDrag3d(e) {
+    if (e && e.pointerId !== undefined) activePointers3d.delete(e.pointerId);
+    if (pinch3d.active) {
+      if (activePointers3d.size === 0) pinch3d.active = false;
+      if (e && e.pointerId !== undefined && glCanvas.hasPointerCapture(e.pointerId)) glCanvas.releasePointerCapture(e.pointerId);
+      return;
+    }
     if (!drag3d) return;
     if (dragMode3d === 'draw' && shapeDrag3d && engine3d && caps3d && caps3d.ready) {
       const sd = shapeDrag3d;
@@ -1445,11 +1588,25 @@
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift') waveCanvas.classList.remove('pan-ready'); });
   window.addEventListener('blur', () => waveCanvas.classList.remove('pan-ready'));
 
+  // ==================== Mobile Power Saving & Audio Unlock ====================
+  document.addEventListener('visibilitychange', () => {
+    hiddenPaused = Boolean(document.hidden);
+  });
+  window.addEventListener('pointerdown', () => {
+    if (audio && audio.enabled && audio.ctx && audio.ctx.state === 'suspended') {
+      audio.ctx.resume().catch(() => {});
+    }
+  }, { passive: true });
+
   // ==================== Startup & Main Loop ====================
   const savedPrefs = loadPrefs();
   setBgColor(savedPrefs.bgColor || '#f4f6fb', true);
   setCmapIndex(savedPrefs.cmapIndex !== undefined ? savedPrefs.cmapIndex : 0, true);
   setPanelTab(savedPrefs.panelTab || 'draw');
+  if (isMobile) {
+    setPanelCollapsed(true);
+    setTimeout(() => showToast('单指绘制/旋转 · 双指捏合缩放与平移', 'info', 4000), 350);
+  }
   updateSolverUI2d();
   updateHistoryButtons2d();
   updateZoomLabel2d();
@@ -1462,7 +1619,7 @@
 
   function tick(now) {
     if (shared.activeMode === '2d') {
-      if (!shared.paused) {
+      if (!shared.paused && !hiddenPaused) {
         sim.step(2);
         scope.pushSamples2d(sim.probes);
         const pVals = sim.probes.map((p) => p.value);
@@ -1473,7 +1630,7 @@
       renderFrame2d();
       if (scope.open) scope.renderInteractive();
     } else if (engine3d && caps3d && caps3d.ready) {
-      if (!shared.paused) {
+      if (!shared.paused && !hiddenPaused) {
         const [gx, gy, gz] = engine3d.gridSize;
         const substeps = gx * gy * gz > 1000000 ? 1 : 2;
         engine3d.step(substeps);
